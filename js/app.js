@@ -110,7 +110,7 @@ async function loadSurah(id) {
   ayahs.forEach(a => { cur.push(a); c += a.keys.length; if (c >= PAGE_WORDS) { pages.push(cur); cur = []; c = 0; } });
   if (cur.length) pages.push(cur);
   $('quran').innerHTML = ''; shown = 0;
-  hideTip(); showDetail(null); showStage(null); renderFilters(); renderMore(); loadTimings(id, tok);
+  hideTip(); showDetail(null); showStage(null); renderFilters(); renderMore(); initAudio(tok);
 }
 function renderMore() {
   if (shown >= pages.length) return;
@@ -230,62 +230,65 @@ function drawArrows(box) {
 const tw = document.querySelector('.topwrap');
 new ResizeObserver(() => document.documentElement.style.setProperty('--tw', tw.offsetHeight + 'px')).observe(tw);
 
-// ========== 8. التلاوة: الحصري (Quran.com) مع تزامن كلمة بكلمة ==========
-const RECITER = { id: 6, name: 'محمود خليل الحصري', api: 'https://api.quran.com/api/v4' };
-let audio = null, timeline = [], curIdx = -1, raf = 0;
-const clock = s => isFinite(s) ? Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0') : '0:00';
-function buildTimeline(ts) {
-  const tl = []; let approx = 0;
-  ts.forEach(t => {
-    const A = ayahs.find(x => x.ay === +t.verse_key.split(':')[1]); if (!A) return;
-    const n = A.keys.length, seg = {};
-    (t.segments || []).forEach(s => { if (s.length >= 3 && s[0] >= 1 && s[0] <= n) seg[s[0]] = s; });
-    if (Object.keys(seg).length === n) { A.keys.forEach((key, i) => tl.push({ key, s: seg[i + 1][1], e: seg[i + 1][2] })); return; }
-    // لا توجد توقيتات كلمات لهذه الآية: توزيع تقريبي حسب طول الكلمات
-    approx++; const w = A.keys.map(k => Array.from(WR[k].w).filter(c => !MARK.test(c)).length || 1), sum = w.reduce((a, b) => a + b, 0);
-    let p = t.timestamp_from; if (!(t.timestamp_to > p)) return;
-    A.keys.forEach((key, i) => { const d = (t.timestamp_to - t.timestamp_from) * w[i] / sum; tl.push({ key, s: p, e: p + d }); p += d; });
-  });
-  tl.approx = approx; return tl.sort((a, b) => a.s - b.s);
+// ========== 8. التلاوة: الحصري آية بآية (everyayah) + توقيت الكلمات (quran-align) ==========
+const RECITER = { name: 'محمود خليل الحصري (مرتّل)', base: 'https://everyayah.com/data/Husary_64kbps/' };
+let audio = null, nxt = null, ai = 0, T = {}, cum = [], curKey = '', raf = 0;
+const p3 = n => String(n).padStart(3, '0'), clock = s => isFinite(s) ? Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0') : '0:00';
+const ayahURL = i => `${RECITER.base}${p3(surah)}${p3(ayahs[i].ay)}.mp3`;
+async function initAudio(tok) {
+  stopAudio(); audio = nxt = null; ai = 0; curKey = ''; T = {};
+  const play = $('playBtn'), info = $('reciter'); play.disabled = $('seek').disabled = true; $('seek').value = 0; $('clock').textContent = '';
+  info.textContent = RECITER.name + ' — جاري تحميل توقيت الكلمات…';
+  try { T = await (await fetch(`./data/husary_timing/surah_${surah}.json`)).json(); } catch { T = {}; }
+  if (tok !== loadTok) return;
+  play.disabled = $('seek').disabled = false; info.textContent = RECITER.name + (Object.keys(T).length ? ' — تزامن كلمة بكلمة' : ' — تزامن تقريبي');
 }
-async function loadTimings(id, tok) {
-  const play = $('playBtn'), info = $('reciter'); timeline = []; curIdx = -1; audio = null;
-  play.disabled = $('seek').disabled = true; $('seek').value = 0; $('clock').textContent = '0:00 / 0:00';
-  info.textContent = `${RECITER.name} — جاري تحميل التوقيتات…`;
-  try {
-    const d = (await (await fetch(`${RECITER.api}/chapter_recitations/${RECITER.id}/${id}?segments=true`)).json()).audio_file;
-    if (tok !== loadTok) return;
-    timeline = buildTimeline(d.timestamps || []);
-    audio = new Audio(); audio.preload = 'none'; audio.playbackRate = +$('speed').value;
-    audio.src = new URL(d.audio_url, 'https://download.quranicaudio.com/').href;
-    audio.onplay = () => { play.textContent = '⏸'; cancelAnimationFrame(raf); raf = requestAnimationFrame(tick); };
-    audio.onpause = audio.onended = () => { play.textContent = '▶'; cancelAnimationFrame(raf); };
-    audio.ontimeupdate = () => audio.paused && tick();
-    play.disabled = $('seek').disabled = false;
-    info.textContent = RECITER.name + (!timeline.length ? ' — بدون تزامن كلمات' : timeline.approx ? ' — تزامن الكلمات تقريبي في بعض الآيات' : ' — تزامن كلمة بكلمة');
-  } catch { info.textContent = 'تعذر تحميل التلاوة، تحقق من الاتصال بالإنترنت'; }
+// نهايات الكلمات كنسبة من زمن الآية (من التوقيت الدقيق، أو توزيع حسب طول الكلمات إن لم يتوفر)
+function weights(i, dur) {
+  const A = ayahs[i], t = T[A.ay];
+  if (t && dur) return t.map(w => w[1] / 1000 / dur);
+  const w = A.keys.map(k => Array.from(WR[k].w).filter(c => !MARK.test(c)).length || 1), sum = w.reduce((a, b) => a + b, 0); let c = 0;
+  return w.map(x => (c += x) / sum);
+}
+function playAyah(i, frac = 0, go = true) {
+  if (audio) { audio.onended = audio.onpause = audio.onplay = audio.ontimeupdate = null; audio.pause(); }
+  cancelAnimationFrame(raf); ai = i; curKey = '';
+  audio = nxt && nxt.dataset.i == i ? nxt : Object.assign(new Audio(), { preload: 'auto', src: ayahURL(i) }); audio.dataset.i = i; nxt = null;
+  audio.playbackRate = +$('speed').value; cum = [];
+  const setT = () => { if (frac && audio.duration) { audio.currentTime = frac * audio.duration; frac = 0; } };
+  audio.onloadedmetadata = setT; setT();
+  audio.onplay = () => { $('playBtn').textContent = '⏸'; cancelAnimationFrame(raf); raf = requestAnimationFrame(tick); };
+  audio.onpause = () => { $('playBtn').textContent = '▶'; cancelAnimationFrame(raf); };
+  audio.ontimeupdate = () => audio.paused && tick();
+  audio.onended = () => { if (i + 1 < ayahs.length) playAyah(i + 1); else { $('playBtn').textContent = '▶'; ai = 0; } };
+  audio.onerror = () => { $('reciter').textContent = 'تعذر تحميل صوت الآية — تحقق من الاتصال'; };
+  if (go) audio.play().catch(() => {});
+  if (i + 1 < ayahs.length) { nxt = Object.assign(new Audio(), { preload: 'auto', src: ayahURL(i + 1) }); nxt.dataset.i = i + 1; }   // تحميل مسبق للآية التالية
 }
 function tick() {
-  if (!audio) return; const t = audio.currentTime * 1000;
-  $('seek').value = audio.duration ? t / (audio.duration * 10) : 0;
-  $('clock').textContent = clock(audio.currentTime) + ' / ' + clock(audio.duration);
-  let lo = 0, hi = timeline.length - 1, k = -1;
-  while (lo <= hi) { const m = (lo + hi) >> 1; if (timeline[m].s <= t) { k = m; lo = m + 1; } else hi = m - 1; }
-  if (k !== curIdx) { curIdx = k; markWord(k); }
+  if (!audio) return; const d = audio.duration || 0, f = d ? audio.currentTime / d : 0;
+  if (!cum.length && d) cum = weights(ai, d);
+  $('seek').value = (ai + f) / ayahs.length * 1000;
+  $('clock').textContent = `آية ${ayahs[ai].ay} من ${ayahs[ayahs.length - 1].ay} · ${clock(audio.currentTime)}`;
+  if (cum.length) { let k = cum.findIndex(x => f <= x); if (k < 0) k = cum.length - 1; const key = ayahs[ai].keys[k]; if (key !== curKey) { curKey = key; markWord(key); } }
   if (!audio.paused) raf = requestAnimationFrame(tick);
 }
-function markWord(k) {
-  q.querySelector('.w.playing')?.classList.remove('playing'); if (k < 0) return;
-  const key = timeline[k].key; ensureKey(key);
+function markWord(key) {
+  q.querySelector('.w.playing')?.classList.remove('playing'); ensureKey(key);
   const el = q.querySelector(`.w[data-key="${key}"]`); if (!el) return;
   el.classList.add('playing'); showStage(key);
   const r = el.getBoundingClientRect();
   if (r.top < $('stage').getBoundingClientRect().bottom + 10 || r.bottom > innerHeight - 20) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
 }
-function seekToKey(key) { const x = timeline.find(t => t.key === key); if (x && audio) audio.currentTime = x.s / 1000; }
-function stopAudio() { if (audio) audio.pause(); cancelAnimationFrame(raf); q.querySelector('.w.playing')?.classList.remove('playing'); }
-$('playBtn').onclick = () => audio && (audio.paused ? audio.play().catch(() => {}) : audio.pause());
-$('seek').oninput = e => { if (audio && audio.duration) audio.currentTime = e.target.value / 1000 * audio.duration; };
+function seekToKey(key) {   // الضغط على كلمة: ننتقل إليها (ونكمل التشغيل إن كان شغالاً)
+  if (!ayahs.length) return; const [, ay, w] = key.split(':').map(Number), i = ayahs.findIndex(a => a.ay === ay); if (i < 0) return;
+  const t = T[ay] && T[ay][w - 1], was = audio && !audio.paused;
+  if (t) { if (i !== ai || !audio) playAyah(i, 0, was); audio.currentTime = t[0] / 1000; }
+  else playAyah(i, (w - 1) / ayahs[i].keys.length, was);
+}
+function stopAudio() { if (audio) { audio.onended = audio.onpause = audio.onplay = audio.ontimeupdate = null; audio.pause(); } cancelAnimationFrame(raf); $('playBtn').textContent = '▶'; q.querySelector('.w.playing')?.classList.remove('playing'); }
+$('playBtn').onclick = () => { if (!audio) playAyah(ai); else if (audio.paused) audio.play().catch(() => {}); else audio.pause(); };
+$('seek').onchange = e => { const v = e.target.value / 1000 * ayahs.length, i = Math.min(ayahs.length - 1, Math.floor(v)); playAyah(i, v - i, !audio || !audio.paused); };
 $('speed').onchange = e => { if (audio) audio.playbackRate = +e.target.value; };
 
 loadSurah(Math.min(114, Math.max(1, parseInt(location.hash.slice(1)) || 1)));
