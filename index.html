@@ -12,12 +12,24 @@
 <script>try{var t=localStorage.getItem('theme')||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light');document.documentElement.dataset.theme=t}catch(e){}</script>
 </head>
 <body>
+<div class="topwrap">
 <header class="top">
   <h1>المُصۡحَفُ المُعَلِّمُ</h1>
   <select id="surahSel" aria-label="اختيار السورة"></select>
   <button id="panelBtn" class="icon only-m" aria-label="الأحكام">🎨 الأحكام</button>
   <button id="themeBtn" class="icon" aria-label="الوضع الليلي">🌙</button>
 </header>
+<section id="stage" class="stage">
+  <div id="stageWord" class="stage-word"></div>
+  <div class="player">
+    <button id="playBtn" class="pbtn" disabled aria-label="تشغيل">▶</button>
+    <input id="seek" type="range" min="0" max="1000" value="0" step="1" disabled aria-label="شريط التقدم">
+    <span id="clock" class="clock">0:00 / 0:00</span>
+    <select id="speed" aria-label="السرعة"><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option></select>
+  </div>
+  <div id="reciter" class="reciter"></div>
+</section>
+</div>
 <main class="layout">
   <aside id="panel" class="panel">
     <div class="sheet-head only-m"><b>أحكام التجويد</b><button id="closePanel" class="icon">✕</button></div>
@@ -34,6 +46,7 @@
     <h2 id="surahTitle" class="surah-title"></h2>
     <div id="basmala" class="basmala" hidden>بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ</div>
     <div id="quran" class="quran" dir="rtl"></div>
+    <button id="moreBtn" class="more" hidden></button>
   </section>
 </main>
 <div id="scrim" class="scrim" hidden></div>
