@@ -110,7 +110,7 @@ async function loadSurah(id) {
   ayahs.forEach(a => { cur.push(a); c += a.keys.length; if (c >= PAGE_WORDS) { pages.push(cur); cur = []; c = 0; } });
   if (cur.length) pages.push(cur);
   $('quran').innerHTML = ''; shown = 0;
-  hideTip(); showDetail(null); showStage(null); renderFilters(); renderMore(); initAudio(tok);
+  hideTip(); showDetail(null); showStage(null); renderFilters(); renderMore(); initAudio(tok); loadTopics(id, tok);
 }
 function renderMore() {
   if (shown >= pages.length) return;
@@ -123,7 +123,7 @@ function renderMore() {
     });
     const n = document.createElement('span'); n.className = 'ayah'; n.textContent = '﴿' + a.ay.toLocaleString('ar-EG') + '﴾'; box.appendChild(n);
   });
-  $('quran').appendChild(box); applyFilter();
+  $('quran').appendChild(box); applyFilter(); if (topicSel !== null) applyTopicSel();
   const m = $('moreBtn'); m.hidden = shown >= pages.length; m.textContent = `عرض الصفحة التالية (${shown + 1} / ${pages.length})`;
 }
 function ensureKey(key) { while (shown < pages.length && !q.querySelector(`.w[data-key="${key}"]`)) renderMore(); }
@@ -201,7 +201,7 @@ $('themeBtn').onclick = () => {
 };
 $('themeBtn').textContent = document.documentElement.dataset.theme === 'dark' ? '☀️' : '🌙';
 function openPanel(o) { $('panel').classList.toggle('open', o && innerWidth <= 900); $('scrim').hidden = !(o && innerWidth <= 900); }
-$('panelBtn').onclick = () => openPanel(true); $('closePanel').onclick = $('scrim').onclick = () => openPanel(false);
+$('panelBtn').onclick = () => openPanel(true); $('closePanel').onclick = () => openPanel(false); $('scrim').onclick = () => { openPanel(false); openTopics(false); };
 
 // ========== 7. الشاشة السوداء: الكلمة الجارية + أسهم الأحكام ==========
 function splitUnits(word) {   // وحدة = حرف + حركاته (بدون كسر الاتصال بين الحروف)
@@ -276,7 +276,7 @@ function tick() {
 function markWord(key) {
   q.querySelector('.w.playing')?.classList.remove('playing'); ensureKey(key);
   const el = q.querySelector(`.w[data-key="${key}"]`); if (!el) return;
-  el.classList.add('playing'); showStage(key);
+  el.classList.add('playing'); showStage(key); topicFollow(key);
   const r = el.getBoundingClientRect();
   if (r.top < $('stage').getBoundingClientRect().bottom + 10 || r.bottom > innerHeight - 20) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
 }
@@ -290,5 +290,50 @@ function stopAudio() { if (audio) { audio.onended = audio.onpause = audio.onplay
 $('playBtn').onclick = () => { if (!audio) playAyah(ai); else if (audio.paused) audio.play().catch(() => {}); else audio.pause(); };
 $('seek').onchange = e => { const v = e.target.value / 1000 * ayahs.length, i = Math.min(ayahs.length - 1, Math.floor(v)); playAyah(i, v - i, !audio || !audio.paused); };
 $('speed').onchange = e => { if (audio) audio.playbackRate = +e.target.value; };
+
+
+// ========== 9. مواضيع السور (عمود أيسر) من data/topics ==========
+let topics = [], fams = [], famFilter = '', topicSel = null, topicAct = -1;
+const inTopic = (t, ay) => t.ayahs ? t.ayahs.includes(ay) : ay >= t.from && ay <= t.to;
+const rangeLabel = t => t.ayahs ? 'آيات ' + t.ayahs.join('، ') : t.from === t.to ? 'آية ' + t.from : `آيات ${t.from}–${t.to}`;
+function topicForAyah(ay) {   // الموضوع الأضيق مدى (الفرعي يغلب الأصلي)
+  let b = -1; topics.forEach((t, i) => { if (inTopic(t, ay) && (b < 0 || t.to - t.from < topics[b].to - topics[b].from)) b = i; }); return b;
+}
+async function loadTopics(id, tok) {
+  topics = []; topicSel = null; topicAct = -1; $('topicList').innerHTML = '<p class="muted">جاري التحميل…</p>';
+  try { const d = await (await fetch(`./data/topics/surah_${id}.json`)).json(); if (tok !== loadTok) return; topics = d.topics; } catch { $('topicList').innerHTML = '<p class="muted">لا تتوفر مواضيع لهذه السورة.</p>'; return; }
+  renderTopics();
+}
+function renderTopics() {
+  $('topicList').innerHTML = topics.map((t, i) => (famFilter && t.family !== famFilter) ? '' :
+    `<div class="ti${t.parent ? ' sub' : ''}${i === topicAct ? ' on' : ''}" data-i="${i}" style="--c:${t.fc}"><div class="rng"><span>${rangeLabel(t)}</span><span>· ${t.family}</span><button class="tp" data-play="${i}" aria-label="تشغيل من هنا">▶</button></div><div>${t.topic}</div><div class="cat">${t.category}</div></div>`).join('');
+}
+async function loadFamilies() {
+  try { fams = (await (await fetch('./data/topics/families.json')).json()).families; } catch { return; }
+  $('famLegend').innerHTML = fams.map(f => `<button class="chip" data-f="${f.family}" style="--c:${f.family_color}"><i style="background:${f.family_color}"></i>${f.family}</button>`).join('');
+}
+$('famLegend').addEventListener('click', e => {
+  const c = e.target.closest('.chip'); if (!c) return; famFilter = famFilter === c.dataset.f ? '' : c.dataset.f;
+  $('famLegend').querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x.dataset.f === famFilter)); renderTopics();
+});
+function ensureAyah(ay) { const p = pages.findIndex(pg => pg.some(a => a.ay === ay)); while (p >= 0 && shown <= p) renderMore(); }
+function applyTopicSel() {
+  const t = topicSel === null ? null : topics[topicSel]; if (t) q.style.setProperty('--tc', t.fc);
+  q.querySelectorAll('.w').forEach(w => w.classList.toggle('tsel', !!t && inTopic(t, +w.dataset.key.split(':')[1])));
+}
+$('topicList').addEventListener('click', e => {
+  const pb = e.target.closest('[data-play]'), ti = e.target.closest('.ti'); if (!ti) return; const i = +ti.dataset.i, t = topics[i];
+  if (pb) { const k = ayahs.findIndex(a => a.ay === t.from); if (k >= 0) playAyah(k, 0, true); }
+  topicSel = i; ensureAyah(t.from); applyTopicSel(); topicAct = i; renderTopics();
+  q.querySelector(`.w[data-key^="${surah}:${t.from}:"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }); openTopics(false);
+});
+function topicFollow(key) {   // أثناء التلاوة: يتتبّع الموضوع الجاري في القائمة
+  const i = topicForAyah(+key.split(':')[1]); if (i === topicAct || i < 0) return; topicAct = i;
+  $('topicList').querySelectorAll('.ti').forEach(x => x.classList.toggle('on', +x.dataset.i === i));
+  $('topicList').querySelector('.ti.on')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+function openTopics(o) { $('tpanel').classList.toggle('open', o && innerWidth <= 1250); $('scrim').hidden = !(o && innerWidth <= 1250); }
+$('topicBtn').onclick = () => openTopics(true); $('closeTopics').onclick = () => openTopics(false);
+loadFamilies();
 
 loadSurah(Math.min(114, Math.max(1, parseInt(location.hash.slice(1)) || 1)));
