@@ -16,6 +16,7 @@
 <header class="top">
   <h1>المُصۡحَفُ المُعَلِّمُ</h1>
   <select id="surahSel" aria-label="اختيار السورة"></select>
+  <button id="topicBtn" class="icon only-t" aria-label="المواضيع">🗂 المواضيع</button>
   <button id="panelBtn" class="icon only-m" aria-label="الأحكام">🎨 الأحكام</button>
   <button id="themeBtn" class="icon" aria-label="الوضع الليلي">🌙</button>
 </header>
@@ -48,6 +49,12 @@
     <div id="quran" class="quran" dir="rtl"></div>
     <button id="moreBtn" class="more" hidden></button>
   </section>
+  <aside id="tpanel" class="tpanel">
+    <div class="sheet-head"><b>🗂 مواضيع السورة</b><button id="closeTopics" class="icon only-t">✕</button></div>
+    <div id="famLegend" class="legend"></div>
+    <div id="topicList"></div>
+    <p class="src">المصدر: «التفسير الموضوعي للحافظ المتقن»، دار غار حراء — نقل البيانات: <a href="https://github.com/meibassam/Quran-Data-JSON" target="_blank" rel="noopener">Quran-Data-JSON</a>. الحقوق لأصحابها. التلاوة: <a href="https://everyayah.com/" target="_blank" rel="noopener">everyayah.com</a>، وتوقيت الكلمات: <a href="https://github.com/cpfair/quran-align" target="_blank" rel="noopener">quran-align</a> (CC BY 4.0).</p>
+  </aside>
 </main>
 <div id="scrim" class="scrim" hidden></div>
 <div id="tip" class="tip" hidden></div>
