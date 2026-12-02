@@ -85,30 +85,49 @@ function wordHTML(text, rules) {
   return out;
 }
 
-// ========== 3. تحميل السورة ورسمها ==========
+// ========== 3. تحميل السورة (بيانات كاملة، رسم صفحة بصفحة) ==========
+let ayahs = [], pages = [], shown = 0, loadTok = 0;
+const PAGE_WORDS = 110;   // صفحة افتراضية ≈ 110 كلمة (تنتهي عند نهاية آية)
 async function loadSurah(id) {
+  const tok = ++loadTok; stopAudio();
   surah = id; $('surahSel').value = id; location.hash = id;
   $('surahTitle').textContent = 'سُورَةُ ' + NAMES[id - 1];
-  $('basmala').hidden = id === 1 || id === 9;
+  $('basmala').hidden = id === 1 || id === 9; $('moreBtn').hidden = true;
   $('quran').innerHTML = '<p class="muted" style="text-align:center">جاري التحميل…</p>';
   try { tajweed = await (await fetch(`./data/tajweed_db/surah_${id}.json`)).json(); } catch { tajweed = {}; }
   if (!quranLines) quranLines = (await (await fetch('./data/quran-uthmani-min.txt')).text()).split('\n');
-  const box = document.createDocumentFragment(); WR = {}; counts = {};
+  if (tok !== loadTok) return;
+  WR = {}; counts = {}; ayahs = []; pages = [];
   quranLines.filter(l => l.startsWith(id + '|')).forEach(l => {
     const [, ay, txt] = l.split('|'); let words = txt.trim().split(' ').filter(Boolean);
     // البسملة (4 كلمات) تُعرض تحت اسم السورة فقط، ولا تُحتسب في ترقيم الكلمات ولا الأحكام (عدا الفاتحة)
     if (ay == 1 && id !== 1 && id !== 9) words = words.slice(4);
-    words.forEach((w, n) => {
+    ayahs.push({ ay: +ay, keys: words.map((w, n) => {
       const key = `${id}:${ay}:${n + 1}`, rules = normalize(tajweed[key] || []);
-      WR[key] = { w, rules }; rules.forEach(r => counts[r.type] = (counts[r.type] || 0) + 1);
-      const s = document.createElement('span'); s.className = 'w'; s.dataset.key = key; s.innerHTML = wordHTML(w, rules); box.appendChild(s);
-      box.appendChild(document.createTextNode(' '));
-    });
-    const n = document.createElement('span'); n.className = 'ayah'; n.textContent = '﴿' + (+ay).toLocaleString('ar-EG') + '﴾'; box.appendChild(n);
+      WR[key] = { w, rules }; rules.forEach(r => counts[r.type] = (counts[r.type] || 0) + 1); return key; }) });
   });
-  $('quran').innerHTML = ''; $('quran').appendChild(box);
-  hideTip(); showDetail(null); renderFilters(); applyFilter();
+  let cur = [], c = 0;
+  ayahs.forEach(a => { cur.push(a); c += a.keys.length; if (c >= PAGE_WORDS) { pages.push(cur); cur = []; c = 0; } });
+  if (cur.length) pages.push(cur);
+  $('quran').innerHTML = ''; shown = 0;
+  hideTip(); showDetail(null); showStage(null); renderFilters(); renderMore(); loadTimings(id, tok);
 }
+function renderMore() {
+  if (shown >= pages.length) return;
+  const box = document.createDocumentFragment();
+  if (pages.length > 1) { const d = document.createElement('div'); d.className = 'pg'; d.textContent = `صفحة ${shown + 1} من ${pages.length}`; box.appendChild(d); }
+  pages[shown++].forEach(a => {
+    a.keys.forEach(key => {
+      const s = document.createElement('span'); s.className = 'w'; s.dataset.key = key; s.innerHTML = wordHTML(WR[key].w, WR[key].rules);
+      box.appendChild(s); box.appendChild(document.createTextNode(' '));
+    });
+    const n = document.createElement('span'); n.className = 'ayah'; n.textContent = '﴿' + a.ay.toLocaleString('ar-EG') + '﴾'; box.appendChild(n);
+  });
+  $('quran').appendChild(box); applyFilter();
+  const m = $('moreBtn'); m.hidden = shown >= pages.length; m.textContent = `عرض الصفحة التالية (${shown + 1} / ${pages.length})`;
+}
+function ensureKey(key) { while (shown < pages.length && !q.querySelector(`.w[data-key="${key}"]`)) renderMore(); }
+$('moreBtn').onclick = renderMore;
 
 // ========== 4. النافذة السريعة عند المرور + تفاصيل الكلمة ==========
 function rowsHTML(wr, withBtn) {
@@ -136,7 +155,7 @@ function showDetail(key) {
 const q = $('quran'), canHover = matchMedia('(hover:hover)').matches;
 q.addEventListener('mouseover', e => { if (!canHover) return; const w = e.target.closest('.w'); w ? showTip(w) : hideTip(); });
 q.addEventListener('mouseleave', hideTip);
-q.addEventListener('click', e => { const w = e.target.closest('.w'); if (!w) return; showTip(w); showDetail(w.dataset.key); });
+q.addEventListener('click', e => { const w = e.target.closest('.w'); if (!w) return; showTip(w); showDetail(w.dataset.key); showStage(w.dataset.key); seekToKey(w.dataset.key); });
 document.addEventListener('click', e => { if (!e.target.closest('.w')) hideTip(); });
 $('detail').addEventListener('click', e => { const b = e.target.closest('[data-rule]'); if (b) { setSel([b.dataset.rule]); openPanel(true); } });
 
@@ -183,4 +202,90 @@ $('themeBtn').onclick = () => {
 $('themeBtn').textContent = document.documentElement.dataset.theme === 'dark' ? '☀️' : '🌙';
 function openPanel(o) { $('panel').classList.toggle('open', o && innerWidth <= 900); $('scrim').hidden = !(o && innerWidth <= 900); }
 $('panelBtn').onclick = () => openPanel(true); $('closePanel').onclick = $('scrim').onclick = () => openPanel(false);
+
+// ========== 7. الشاشة السوداء: الكلمة الجارية + أسهم الأحكام ==========
+function splitUnits(word) {   // وحدة = حرف + حركاته (بدون كسر الاتصال بين الحروف)
+  const c = Array.from(word), u = [], map = [];
+  c.forEach((ch, i) => { if (u.length && MARK.test(ch)) u[u.length - 1] += ch; else u.push(ch); map[i] = u.length - 1; });
+  return { u, map };
+}
+function showStage(key) {
+  const box = $('stageWord');
+  if (!key || !WR[key]) { box.innerHTML = '<span class="muted">اضغط ▶ لبدء التلاوة، أو المس أي كلمة لعرض أحكامها هنا</span>'; return; }
+  const { u, map } = splitUnits(WR[key].w), per = u.map(() => []);
+  WR[key].rules.forEach(r => r.chars.forEach(i => map[i] !== undefined && per[map[i]].push(r.type)));
+  box.innerHTML = `<div class="sw-word">${u.map((t, n) => per[n].length ? `<span class="r" data-n="${n}" style="--c:${col(per[n][0])}">${t}</span>` : t).join('')}</div>
+    <div class="sw-labels">${per.map((p, n) => p.length ? `<div class="sw-label" data-n="${n}" style="--c:${col(p[0])}">${[...new Set(p)].map(k => RULES[k].title).join('<br>')}</div>` : '').join('')}</div><svg class="sw-svg"></svg>`;
+  requestAnimationFrame(() => drawArrows(box));
+}
+function drawArrows(box) {
+  const svg = box.querySelector('.sw-svg'); if (!svg) return; const b = box.getBoundingClientRect(); let h = '';
+  box.querySelectorAll('.sw-label').forEach(l => {
+    const a = box.querySelector(`.r[data-n="${l.dataset.n}"]`).getBoundingClientRect(), z = l.getBoundingClientRect(),
+      x1 = a.left + a.width / 2 - b.left, y1 = a.bottom - b.top - 6, x2 = z.left + z.width / 2 - b.left, y2 = z.top - b.top, m = (y1 + y2) / 2, c = l.style.getPropertyValue('--c');
+    h += `<path d="M${x1} ${y1} C${x1} ${m},${x2} ${m},${x2} ${y2 - 6}" style="stroke:${c};fill:none;stroke-width:1.6"/><path d="M${x2} ${y2 - 1} l-4 -7 h8z" style="fill:${c}"/>`;
+  });
+  svg.innerHTML = h;
+}
+const tw = document.querySelector('.topwrap');
+new ResizeObserver(() => document.documentElement.style.setProperty('--tw', tw.offsetHeight + 'px')).observe(tw);
+
+// ========== 8. التلاوة: الحصري (Quran.com) مع تزامن كلمة بكلمة ==========
+const RECITER = { id: 6, name: 'محمود خليل الحصري', api: 'https://api.quran.com/api/v4' };
+let audio = null, timeline = [], curIdx = -1, raf = 0;
+const clock = s => isFinite(s) ? Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0') : '0:00';
+function buildTimeline(ts) {
+  const tl = []; let approx = 0;
+  ts.forEach(t => {
+    const A = ayahs.find(x => x.ay === +t.verse_key.split(':')[1]); if (!A) return;
+    const n = A.keys.length, seg = {};
+    (t.segments || []).forEach(s => { if (s.length >= 3 && s[0] >= 1 && s[0] <= n) seg[s[0]] = s; });
+    if (Object.keys(seg).length === n) { A.keys.forEach((key, i) => tl.push({ key, s: seg[i + 1][1], e: seg[i + 1][2] })); return; }
+    // لا توجد توقيتات كلمات لهذه الآية: توزيع تقريبي حسب طول الكلمات
+    approx++; const w = A.keys.map(k => Array.from(WR[k].w).filter(c => !MARK.test(c)).length || 1), sum = w.reduce((a, b) => a + b, 0);
+    let p = t.timestamp_from; if (!(t.timestamp_to > p)) return;
+    A.keys.forEach((key, i) => { const d = (t.timestamp_to - t.timestamp_from) * w[i] / sum; tl.push({ key, s: p, e: p + d }); p += d; });
+  });
+  tl.approx = approx; return tl.sort((a, b) => a.s - b.s);
+}
+async function loadTimings(id, tok) {
+  const play = $('playBtn'), info = $('reciter'); timeline = []; curIdx = -1; audio = null;
+  play.disabled = $('seek').disabled = true; $('seek').value = 0; $('clock').textContent = '0:00 / 0:00';
+  info.textContent = `${RECITER.name} — جاري تحميل التوقيتات…`;
+  try {
+    const d = (await (await fetch(`${RECITER.api}/chapter_recitations/${RECITER.id}/${id}?segments=true`)).json()).audio_file;
+    if (tok !== loadTok) return;
+    timeline = buildTimeline(d.timestamps || []);
+    audio = new Audio(); audio.preload = 'none'; audio.playbackRate = +$('speed').value;
+    audio.src = new URL(d.audio_url, 'https://download.quranicaudio.com/').href;
+    audio.onplay = () => { play.textContent = '⏸'; cancelAnimationFrame(raf); raf = requestAnimationFrame(tick); };
+    audio.onpause = audio.onended = () => { play.textContent = '▶'; cancelAnimationFrame(raf); };
+    audio.ontimeupdate = () => audio.paused && tick();
+    play.disabled = $('seek').disabled = false;
+    info.textContent = RECITER.name + (!timeline.length ? ' — بدون تزامن كلمات' : timeline.approx ? ' — تزامن الكلمات تقريبي في بعض الآيات' : ' — تزامن كلمة بكلمة');
+  } catch { info.textContent = 'تعذر تحميل التلاوة، تحقق من الاتصال بالإنترنت'; }
+}
+function tick() {
+  if (!audio) return; const t = audio.currentTime * 1000;
+  $('seek').value = audio.duration ? t / (audio.duration * 10) : 0;
+  $('clock').textContent = clock(audio.currentTime) + ' / ' + clock(audio.duration);
+  let lo = 0, hi = timeline.length - 1, k = -1;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (timeline[m].s <= t) { k = m; lo = m + 1; } else hi = m - 1; }
+  if (k !== curIdx) { curIdx = k; markWord(k); }
+  if (!audio.paused) raf = requestAnimationFrame(tick);
+}
+function markWord(k) {
+  q.querySelector('.w.playing')?.classList.remove('playing'); if (k < 0) return;
+  const key = timeline[k].key; ensureKey(key);
+  const el = q.querySelector(`.w[data-key="${key}"]`); if (!el) return;
+  el.classList.add('playing'); showStage(key);
+  const r = el.getBoundingClientRect();
+  if (r.top < $('stage').getBoundingClientRect().bottom + 10 || r.bottom > innerHeight - 20) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+function seekToKey(key) { const x = timeline.find(t => t.key === key); if (x && audio) audio.currentTime = x.s / 1000; }
+function stopAudio() { if (audio) audio.pause(); cancelAnimationFrame(raf); q.querySelector('.w.playing')?.classList.remove('playing'); }
+$('playBtn').onclick = () => audio && (audio.paused ? audio.play().catch(() => {}) : audio.pause());
+$('seek').oninput = e => { if (audio && audio.duration) audio.currentTime = e.target.value / 1000 * audio.duration; };
+$('speed').onchange = e => { if (audio) audio.playbackRate = +e.target.value; };
+
 loadSurah(Math.min(114, Math.max(1, parseInt(location.hash.slice(1)) || 1)));
