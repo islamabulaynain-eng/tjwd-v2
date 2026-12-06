@@ -56,7 +56,7 @@ const col = k => `var(--g-${RULES[k].g})`;
 
 // ========== 2. حالة التطبيق ==========
 const $ = id => document.getElementById(id);
-let surah = 1, mode = 'deg', sel = new Set(), tajweed = {}, quranLines = null, WR = {}, counts = {};
+let uiMode = 'tajweed', surah = 1, mode = 'deg', sel = new Set(), tajweed = {}, quranLines = null, WR = {}, counts = {};
 
 function normalize(list) {
   const m = {};
@@ -156,9 +156,9 @@ function showDetail(key) {
   d.innerHTML = `<div class="word">${wordHTML(WR[key].w, WR[key].rules)}</div>${rowsHTML(WR[key], true)}${tdAyahHTML(+key.split(':')[1])}`;
 }
 const q = $('quran'), canHover = matchMedia('(hover:hover)').matches;
-q.addEventListener('mouseover', e => { if (!canHover) return; const w = e.target.closest('.w'); w ? showTip(w) : hideTip(); });
+q.addEventListener('mouseover', e => { if (!canHover || uiMode !== 'tajweed') return; const w = e.target.closest('.w'); w ? showTip(w) : hideTip(); });
 q.addEventListener('mouseleave', hideTip);
-q.addEventListener('click', e => { const w = e.target.closest('.w'); if (!w) return; showTip(w); showDetail(w.dataset.key); showStage(w.dataset.key); seekToKey(w.dataset.key); whereAyah(+w.dataset.key.split(':')[1]); });
+q.addEventListener('click', e => { const w = e.target.closest('.w'); if (!w) return; if (uiMode === 'tajweed') showTip(w); showDetail(w.dataset.key); showStage(w.dataset.key); seekToKey(w.dataset.key); whereAyah(+w.dataset.key.split(':')[1]); });
 document.addEventListener('click', e => { if (!e.target.closest('.w')) hideTip(); });
 $('detail').addEventListener('click', e => { const b = e.target.closest('[data-rule]'); if (b) { setSel([b.dataset.rule]); openPanel(true); } });
 
@@ -216,17 +216,35 @@ function showStage(key) {
   const box = $('stageWord');
   if (!key || !WR[key]) { box.innerHTML = '<span class="muted">اضغط ▶ لبدء التلاوة، أو المس أي كلمة لعرض أحكامها هنا</span>'; return; }
   const { u, map } = splitUnits(WR[key].w), per = u.map(() => []);
-  WR[key].rules.forEach(r => r.chars.forEach(i => map[i] !== undefined && per[map[i]].push(r.type)));
-  box.innerHTML = `<div class="sw-word">${u.map((t, n) => per[n].length ? `<span class="r" data-n="${n}" style="--c:${col(per[n][0])}">${t}</span>` : t).join('')}</div>
-    <div class="sw-labels">${per.map((p, n) => p.length ? `<div class="sw-label" data-n="${n}" style="--c:${col(p[0])}">${[...new Set(p)].map(k => RULES[k].title).join('<br>')}</div>` : '').join('')}</div><svg class="sw-svg"></svg>`;
-  requestAnimationFrame(() => drawArrows(box));
+  WR[key].rules.forEach(r => r.chars.forEach(i => map[i] !== undefined && !per[map[i]].includes(r.type) && per[map[i]].push(r.type)));
+  const labels = per.map((p, n) => !p.length ? '' : p.length > 1
+    ? `<div class="sw-label multi" data-n="${n}" style="--c:${col(p[0])}"><div class="sw-letter">${u[n]}</div>${p.map(k => `<div class="sw-rule" style="--c:${col(k)}">${RULES[k].title}</div>`).join('')}</div>`
+    : `<div class="sw-label" data-n="${n}" style="--c:${col(p[0])}"><div class="sw-rule">${RULES[p[0]].title}</div></div>`).join('');
+  box.innerHTML = `<div class="sw-word">${u.map((t, n) => per[n].length ? `<span class="r" data-n="${n}" style="--c:${col(per[n][0])}">${t}</span>` : t).join('')}</div><div class="sw-labels">${labels}</div><svg class="sw-svg"></svg>`;
+  requestAnimationFrame(() => layoutStage(box));
 }
-function drawArrows(box) {
-  const svg = box.querySelector('.sw-svg'); if (!svg) return; const b = box.getBoundingClientRect(); let h = '';
-  box.querySelectorAll('.sw-label').forEach(l => {
-    const a = box.querySelector(`.r[data-n="${l.dataset.n}"]`).getBoundingClientRect(), z = l.getBoundingClientRect(),
-      x1 = a.left + a.width / 2 - b.left, y1 = a.bottom - b.top - 6, x2 = z.left + z.width / 2 - b.left, y2 = z.top - b.top, m = (y1 + y2) / 2, c = l.style.getPropertyValue('--c');
-    h += `<path d="M${x1} ${y1} C${x1} ${m},${x2} ${m},${x2} ${y2 - 6}" style="stroke:${c};fill:none;stroke-width:1.6"/><path d="M${x2} ${y2 - 1} l-4 -7 h8z" style="fill:${c}"/>`;
+// أسهم مستقيمة طويلة من كل حرف إلى صندوق أحكامه، والصناديق موزّعة بعيداً عن بعضها بترتيب الحروف
+function layoutStage(box) {
+  const svg = box.querySelector('.sw-svg'); if (!svg) return;
+  const b = box.getBoundingClientRect(), W = b.width, GAP = 10, LINE = innerWidth <= 900 ? 40 : 52;
+  const top = box.querySelector('.sw-word').getBoundingClientRect().bottom - b.top - 4 + LINE;
+  const items = [...box.querySelectorAll('.sw-label')].map(el => {
+    const l = box.querySelector(`.r[data-n="${el.dataset.n}"]`).getBoundingClientRect();
+    return { el, x: l.left + l.width / 2 - b.left, y1: l.bottom - b.top - 4 };
+  }).sort((a, c) => a.x - c.x);
+  const n = items.length; if (!n) { svg.innerHTML = ''; return; }
+  const bw = Math.max(70, Math.min(150, (W - GAP * (n - 1)) / n));
+  items.forEach(it => { it.el.style.width = bw + 'px'; it.c = it.x; });
+  for (let i = 1; i < n; i++) items[i].c = Math.max(items[i].c, items[i - 1].c + bw + GAP);
+  const over = items[n - 1].c + bw / 2 - W; if (over > 0) items.forEach(it => it.c -= over);
+  for (let i = n - 2; i >= 0; i--) items[i].c = Math.min(items[i].c, items[i + 1].c - bw - GAP);
+  items.forEach(it => it.c = Math.max(bw / 2, it.c));
+  let h = '';
+  items.forEach(it => {
+    it.el.style.left = (it.c - bw / 2) + 'px'; it.el.style.top = top + 'px';
+    const c = it.el.style.getPropertyValue('--c'), x1 = it.x, y1 = it.y1, x2 = it.c, y2 = top - 2;
+    const L = Math.hypot(x2 - x1, y2 - y1) || 1, ux = (x2 - x1) / L, uy = (y2 - y1) / L, ax = x2 - ux * 10, ay = y2 - uy * 10;
+    h += `<line x1="${x1}" y1="${y1}" x2="${ax}" y2="${ay}" style="stroke:${c}" stroke-width="2.4" stroke-linecap="round"/><path d="M${x2} ${y2} L${ax - uy * 5} ${ay + ux * 5} L${ax + uy * 5} ${ay - ux * 5}Z" style="fill:${c}"/>`;
   });
   svg.innerHTML = h;
 }
@@ -419,5 +437,17 @@ $('mapBox').addEventListener('click', e => {
   const i = +(u || p).dataset.p, P = TD.pillars[i], r = u ? TD.pillars[i].units[+u.dataset.u] : P;
   setHL([[r.from, r.to]], pcol(i)); closeMap(); goTo(r.from);
 });
+
+
+// ========== 11. الأوضاع: قراءة / تجويد / تدبّر ==========
+function setMode(m) {
+  uiMode = m; document.body.dataset.mode = m; try { localStorage.setItem('mode', m); } catch {}
+  $('modes').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.m === m));
+  q.classList.toggle('nocolor', m !== 'tajweed'); hideTip(); openPanel(false); openTopics(false);
+  if (m !== 'tajweed') setSel([]); else showStage(curKey);   // إعادة رسم الشاشة السوداء بعد ظهورها
+  if (m === 'tadabbur') curUnit = -1;
+}
+$('modes').onclick = e => { const b = e.target.closest('button'); if (b) setMode(b.dataset.m); };
+{ let m = 'tajweed'; try { m = localStorage.getItem('mode') || m; } catch {} setMode(['read', 'tajweed', 'tadabbur'].includes(m) ? m : 'tajweed'); }
 
 loadSurah(Math.min(114, Math.max(1, parseInt(location.hash.slice(1)) || 1)));
