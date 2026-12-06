@@ -16,7 +16,7 @@
 <header class="top">
   <h1>المُصۡحَفُ المُعَلِّمُ</h1>
   <select id="surahSel" aria-label="اختيار السورة"></select>
-  <button id="topicBtn" class="icon only-t" aria-label="المواضيع">🗂 المواضيع</button>
+  <button id="topicBtn" class="icon only-t" aria-label="المواضيع">🧭 التدبّر</button>
   <button id="panelBtn" class="icon only-m" aria-label="الأحكام">🎨 الأحكام</button>
   <button id="themeBtn" class="icon" aria-label="الوضع الليلي">🌙</button>
 </header>
@@ -30,6 +30,12 @@
   </div>
   <div id="reciter" class="reciter"></div>
 </section>
+<div id="where" class="where" hidden>
+  <button id="wPrev" class="wb" aria-label="الوحدة السابقة">→</button>
+  <div id="wText"></div>
+  <button id="wNext" class="wb" aria-label="الوحدة التالية">←</button>
+  <button id="wMap" class="wb" aria-label="الخريطة الذهنية">🗺</button>
+</div>
 </div>
 <main class="layout">
   <aside id="panel" class="panel">
@@ -50,12 +56,20 @@
     <button id="moreBtn" class="more" hidden></button>
   </section>
   <aside id="tpanel" class="tpanel">
-    <div class="sheet-head"><b>🗂 مواضيع السورة</b><button id="closeTopics" class="icon only-t">✕</button></div>
-    <div id="famLegend" class="legend"></div>
-    <div id="topicList"></div>
-    <p class="src">المصدر: «التفسير الموضوعي للحافظ المتقن»، دار غار حراء — نقل البيانات: <a href="https://github.com/meibassam/Quran-Data-JSON" target="_blank" rel="noopener">Quran-Data-JSON</a>. الحقوق لأصحابها. التلاوة: <a href="https://everyayah.com/" target="_blank" rel="noopener">everyayah.com</a>، وتوقيت الكلمات: <a href="https://github.com/cpfair/quran-align" target="_blank" rel="noopener">quran-align</a> (CC BY 4.0).</p>
+    <div class="sheet-head"><b>🧭 وضع التدبّر</b><button id="closeTopics" class="icon only-t">✕</button></div>
+    <label class="tgl"><input type="checkbox" id="ubarToggle" checked> إظهار عناوين الوحدات داخل المصحف</label>
+    <button id="hlClear" class="clear" hidden>✕ إلغاء التلوين</button>
+    <div class="seg" id="tdTabs"><button data-t="seq" class="on">التسلسل</button><button data-t="thr">الترابط</button><button data-t="inf">عن السورة</button></div>
+    <div id="tdPane"></div>
+    <p class="src">التلاوة: <a href="https://everyayah.com/" target="_blank" rel="noopener">everyayah.com</a> — توقيت الكلمات: <a href="https://github.com/cpfair/quran-align" target="_blank" rel="noopener">quran-align</a> (CC BY 4.0).</p>
   </aside>
 </main>
+<div id="mapModal" class="modal" hidden>
+  <div class="modal-card">
+    <div class="modal-head"><b id="mapTitle"></b><span><button id="zOut" class="icon">−</button> <button id="zIn" class="icon">+</button> <button id="mapClose" class="icon">✕</button></span></div>
+    <div id="mapBox" class="map-box"></div>
+  </div>
+</div>
 <div id="scrim" class="scrim" hidden></div>
 <div id="tip" class="tip" hidden></div>
 <script src="./js/app.js"></script>
